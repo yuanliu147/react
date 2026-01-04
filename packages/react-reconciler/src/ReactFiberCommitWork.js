@@ -3536,6 +3536,9 @@ function commitPassiveMountOnFiber(
       // render time. We do this after the fact in the passive effect to avoid the overhead of this
       // getting in the way of the render characteristics and avoid the overhead of unwinding
       // uncommitted renders.
+      // 若该组件在分析模式下渲染（开发环境或 Profiler 组件中），则记录其
+      // 渲染时间。我们在被动效果中事后执行此操作，以避免因此产生的开销
+      // 干扰渲染特性，同时避免回滚未提交渲染的性能损耗。
       if (
         enableProfilerTimer &&
         enableComponentPerformanceTrack &&

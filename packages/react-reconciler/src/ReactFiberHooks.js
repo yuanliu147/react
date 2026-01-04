@@ -544,6 +544,22 @@ export function renderWithHooks<Props, SecondArg>(
   // Using memoizedState to differentiate between mount/update only works if at least one stateful hook is used.
   // Non-stateful hooks (e.g. context) don't get added to memoizedState,
   // so memoizedState would be null during updates and mounts.
+  // 以下状态应该已被重置：
+  // currentHook = null;
+  // workInProgressHook = null;
+
+  // didScheduleRenderPhaseUpdate = false;
+  // localIdCounter = 0;
+  // thenableIndexCounter = 0;
+  // thenableState = null;
+
+  // 待办：如果在挂载期间未使用任何 Hook，而在更新时使用了某些 Hook，应发出警告。
+  // 当前由于 memoizedState === null，我们会将更新渲染识别为挂载。
+  // 这种情况很棘手，因为对于某些类型的组件（如 React.lazy）这是有效的
+
+  // 使用 memoizedState 区分挂载/更新仅在使用至少一个有状态 Hook 时有效。
+  // 无状态 Hook（如 context）不会添加到 memoizedState 中，
+  // 因此在更新和挂载时 memoizedState 都为空。
   if (__DEV__) {
     if (current !== null && current.memoizedState !== null) {
       ReactSharedInternals.H = HooksDispatcherOnUpdateInDEV;
@@ -590,6 +606,28 @@ export function renderWithHooks<Props, SecondArg>(
   // come from the same component invocation as the output.
   //
   // There are plenty of tests to ensure this behavior is correct.
+
+
+  // 在严格模式下，开发环境中用户函数会被双重调用以辅助检测副作用。
+  // 在钩子组件中实现此功能的逻辑较为复杂，让我们逐步分析：
+  //
+  // 我们会将整个组件函数执行两次。但在第二次执行时，会复用第一次调用
+  // 的钩子状态。这意味着诸如 `useMemo` 的函数不会再次运行，因为依赖项
+  // 将匹配并复用已缓存的结果。
+  //
+  // 我们希望缓存函数也能运行两次，为此，用户函数在组件函数*第一次*执行时
+  // 会被双重调用，在第二次执行时则*不会*被双重调用：
+  //
+  // - 组件函数第一次执行：用户函数双重调用
+  // - 组件函数第二次执行（严格模式下的开发环境）：用户函数不双重调用
+  //
+  // 这种设计是经过深思熟虑的，最重要的原因与 `use` 在挂起时的运作机制有关：
+  // 它会复用首次尝试时传递的 Promise。这本身就是一种缓存机制。
+  // 我们需要能够通过钩子（即 `useMemo`）来缓存 `use` 调用的响应式输入，
+  // 这意味着 `use` 的响应式输入必须与输出来自同一组件调用。
+  //
+  // 现有大量测试用例确保此行为的正确性。
+
   const shouldDoubleRenderDEV =
     __DEV__ && (workInProgress.mode & StrictLegacyMode) !== NoMode;
 
@@ -717,6 +755,11 @@ function finishRenderingHooks<Props, SecondArg>(
       // internal API), we could compare in there. OTOH, we only hit this case
       // if everything else bails out, so on the whole it might be better to
       // keep the comparison out of the common path.
+      // 若 props 与 state 均无变化，则需检查是否存在上下文变更。我们之前
+      // 未执行此检查，是因为依赖项与钩子之间并非一一对应。然而，由于在常见
+      // 情况下（`readContext` 为内部 API）几乎总是存在对应关系，我们可以在
+      // 该环节进行比较。另一方面，我们仅在所有其他条件都跳出时才会进入此分支，
+      // 因此总体而言，将比较操作排除在通用路径之外可能更为妥当。
       const currentDependencies = current.dependencies;
       if (
         currentDependencies !== null &&
@@ -920,6 +963,7 @@ export function bailoutHooks(
   } else {
     workInProgress.flags &= ~(PassiveEffect | UpdateEffect);
   }
+  // 命中 bailout 时，删除current对应的lanes
   current.lanes = removeLanes(current.lanes, lanes);
 }
 
@@ -1003,6 +1047,9 @@ function updateWorkInProgressHook(): Hook {
   // render phase update. It assumes there is either a current hook we can
   // clone, or a work-in-progress hook from a previous render pass that we can
   // use as a base.
+  // 此函数既用于普通更新，也适用于由渲染阶段更新触发的重渲染。
+  // 其实现基于以下假设：存在可被克隆的current hook，或存在来自前次渲染过程的
+  // 进行中钩子可作为基础模板使用。
   let nextCurrentHook: null | Hook;
   if (currentHook === null) {
     const current = currentlyRenderingFiber.alternate;
@@ -1017,7 +1064,7 @@ function updateWorkInProgressHook(): Hook {
 
   let nextWorkInProgressHook: null | Hook;
   if (workInProgressHook === null) {
-    nextWorkInProgressHook = currentlyRenderingFiber.memoizedState;
+    nextWorkInProgressHook = currentlyRenderingFiber.memoizedState; // 第一次更新时这里为 null ?
   } else {
     nextWorkInProgressHook = workInProgressHook.next;
   }
@@ -1382,6 +1429,9 @@ function updateReducerImpl<S, A>(
         // This is a gesture optimistic update. It should only be considered as part of the
         // rendered state while rendering the gesture lane and if the rendering the associated
         // ScheduledGesture.
+        // 这是一个手势乐观更新。它仅在渲染手势通道时，
+      // 并且在渲染相关的 ScheduledGesture 时，
+      // 才应被视为渲染状态的一部分。
         const scheduledGesture = update.gesture;
         if (scheduledGesture !== null) {
           if (scheduledGesture.count === 0) {
@@ -1538,6 +1588,7 @@ function updateReducerImpl<S, A>(
     // Mark that the fiber performed work, but only if the new state is
     // different from the current state.
     if (!is(newState, hook.memoizedState)) {
+      // hook状态发生变化，标记是否接收到更新
       markWorkInProgressReceivedUpdate();
 
       // Check if this update is part of a pending async action. If so, we'll
@@ -1570,6 +1621,7 @@ function updateReducerImpl<S, A>(
     queue.lanes = NoLanes;
   }
 
+  // 此处直接传递了初始渲染时的dispatch，也就是说此时仍然是bind初次的 fiber，所以其参数fiber中的lanes仍然是SyncLane(2)
   const dispatch: Dispatch<A> = (queue.dispatch: any);
   return [hook.memoizedState, dispatch];
 }
@@ -3675,6 +3727,10 @@ function dispatchSetStateInternal<S, A>(
             // if the component re-renders for a different reason and by that
             // time the reducer has changed.
             // TODO: Do we still need to entangle transitions in this case?
+            // 快速路径：我们可在不调度 React 重新渲染的情况下直接跳出。
+            // 但若组件因其他原因重新渲染，且此时 reducer 已发生变化，
+            // 则仍有可能需要稍后重新基化此更新。
+            // 待办：此种情况下是否仍需纠缠过渡（transition）？
             enqueueConcurrentHookUpdateAndEagerlyBailout(fiber, queue, update);
             return false;
           }

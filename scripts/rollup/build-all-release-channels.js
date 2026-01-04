@@ -44,7 +44,7 @@ if (dateString.startsWith("'")) {
 //
 // The placeholder version is the same format that the "next" channel uses
 const PLACEHOLDER_REACT_VERSION =
-  ReactVersion + '-' + canaryChannelLabel + '-' + sha + '-' + dateString;
+  ReactVersion; // + '-' + canaryChannelLabel + '-' + sha + '-' + dateString;
 
 // TODO: We should inject the React version using a build-time parameter
 // instead of overwriting the source files.
@@ -186,7 +186,7 @@ function processStable(buildDir) {
       const version = stablePackages[moduleName];
       versionsMap.set(
         moduleName,
-        version + '-' + canaryChannelLabel + '-' + sha + '-' + dateString,
+        version, //  + '-' + canaryChannelLabel + '-' + sha + '-' + dateString
         defaultVersionIfNotFound
       );
     }
@@ -199,7 +199,7 @@ function processStable(buildDir) {
     fs.renameSync(buildDir + '/node_modules', buildDir + '/oss-stable');
     updatePlaceholderReactVersionInCompiledArtifacts(
       buildDir + '/oss-stable',
-      ReactVersion + '-' + canaryChannelLabel + '-' + sha + '-' + dateString
+      ReactVersion //  + '-' + canaryChannelLabel + '-' + sha + '-' + dateString
     );
 
     if (canaryChannelLabel === 'rc') {

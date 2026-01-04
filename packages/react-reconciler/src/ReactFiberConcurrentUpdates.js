@@ -77,6 +77,8 @@ export function finishQueueingConcurrentUpdates(): void {
     }
 
     if (lane !== NoLane) {
+      // 此方法会将目标 Fiber的lanes合并lane，以及 目标Fiber的alternate 也合并lane
+      // 且，依次往上，对于父、爷Fiber等都会将childLanes合并 lane
       markUpdateLaneFromFiberToRoot(fiber, update, lane);
     }
   }
@@ -106,7 +108,7 @@ function enqueueUpdate(
   // TODO: We should probably move this to the "shared" queue instead.
   fiber.lanes = mergeLanes(fiber.lanes, lane);
   const alternate = fiber.alternate;
-  if (alternate !== null) {
+  if (alternate !== null) { // 初次渲染之后，第一次更新时，alternate == null，后续更新 alternate !== null 时，会同步设置 lanes.
     alternate.lanes = mergeLanes(alternate.lanes, lane);
   }
 }
@@ -131,6 +133,8 @@ export function enqueueConcurrentHookUpdateAndEagerlyBailout<S, A>(
   // This function is used to queue an update that doesn't need a rerender. The
   // only reason we queue it is in case there's a subsequent higher priority
   // update that causes it to be rebased.
+  // 此函数用于排队一个无需重新渲染的更新。我们将其加入队列的唯一原因，
+  // 是预防后续出现更高优先级的更新导致此更新需要重新基化。
   const lane = NoLane;
   const concurrentQueue: ConcurrentQueue = (queue: any);
   const concurrentUpdate: ConcurrentUpdate = (update: any);
@@ -143,6 +147,11 @@ export function enqueueConcurrentHookUpdateAndEagerlyBailout<S, A>(
   //
   // Check if we're currently in the middle of rendering a tree, and if not,
   // process the queue immediately to prevent a leak.
+  // 通常我们可依赖即将到来的渲染阶段处理并发队列。但由于此次为跳出操作，
+  // 我们并未在此调度任何工作。因此，我们刚刚排队的更新将会一直泄漏，
+  // 直到有其他操作触发工作调度（如果会发生的话）。
+  //
+  // 检查当前是否正处于渲染树的过程中，若不是，则立即处理队列以防止泄漏。
   const isConcurrentlyRendering = getWorkInProgressRoot() !== null;
   if (!isConcurrentlyRendering) {
     finishQueueingConcurrentUpdates();

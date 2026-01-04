@@ -72,6 +72,7 @@ export const enableLegacyFBSupport: boolean = false;
 export const enableYieldingBeforePassive: boolean = false;
 
 // Experiment to intentionally yield less to block high framerate animations.
+// 实验性尝试：有意减少让出控制权，以抑制高帧率动画。
 export const enableThrottledScheduling: boolean = false;
 
 export const enableLegacyCache = __EXPERIMENTAL__;

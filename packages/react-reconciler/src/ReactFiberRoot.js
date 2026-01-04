@@ -222,6 +222,11 @@ export function createFiberRoot(
   // component if rendering suspends. Because the lifetime of the pooled
   // cache is distinct from the main memoizedState.cache, it must be
   // retained separately.
+  // pooledCache 是一个临时用于渲染期间新挂载边界的新缓存实例。
+  // 通常情况下，pooledCache 总是在渲染结束时从根节点清除：
+  // 它要么在渲染提交时被释放，要么在渲染挂起时移至 Offscreen 组件。
+  // 由于 pooledCache 的生命周期与主 memoizedState.cache 不同，
+  // 必须对其进行单独保留。
   root.pooledCache = initialCache;
   retainCache(initialCache);
   const initialState: RootState = {

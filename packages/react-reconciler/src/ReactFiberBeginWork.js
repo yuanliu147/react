@@ -362,6 +362,10 @@ export function reconcileChildren(
 
     // If we had any progressed work already, that is invalid at this point so
     // let's throw it out.
+    // 若当前子节点与 workInProgress 相同，则表明我们尚未对这些子节点
+    // 开展任何工作。因此，我们采用克隆算法为所有当前子节点创建副本。
+
+    // 若已有任何进行中的工作，此时应视其为无效并予以丢弃。
     workInProgress.child = reconcileChildFibers(
       workInProgress,
       current.child,
@@ -3729,10 +3733,17 @@ function bailoutOnAlreadyFinishedWork(
   markSkippedUpdateLanes(workInProgress.lanes);
 
   // Check if the children have any pending work.
+  // 检查 children 是否存在待处理的更新，
   if (!includesSomeLane(renderLanes, workInProgress.childLanes)) {
+    // children 存在其它优先级的更新
+
     // The children don't have any work either. We can skip them.
     // TODO: Once we add back resuming, we should check if the children are
     // a work-in-progress set. If so, we need to transfer their effects.
+    // 子节点同样没有待处理任务，可直接跳过。
+    // 待办：当我们重新实现恢复功能时，需要检查子节点是否为进行中的工作集。
+    //       如果是，则需要传递它们的效果。
+
 
     if (current !== null) {
       // Before bailing out, check if there are any context changes in
@@ -3829,12 +3840,14 @@ function checkScheduledUpdateOrContext(
 ): boolean {
   // Before performing an early bailout, we must check if there are pending
   // updates or context.
+  // 在执行提前退出之前，必须检查是否存在待处理的更新或上下文。
   const updateLanes = current.lanes;
   if (includesSomeLane(updateLanes, renderLanes)) {
     return true;
   }
   // No pending update, but because context is propagated lazily, we need
   // to check for a context change before we bail out.
+
   const dependencies = current.dependencies;
   if (dependencies !== null && checkIfContextChanged(dependencies)) {
     return true;
@@ -4126,6 +4139,7 @@ function beginWork(
     } else {
       // Neither props nor legacy context changes. Check if there's a pending
       // update or context change.
+      // props与legacy context均未发生变化。需检查是否存在待处理的更新或上下文变更。
       const hasScheduledUpdateOrContext = checkScheduledUpdateOrContext(
         current,
         renderLanes,
@@ -4153,6 +4167,9 @@ function beginWork(
         // nor legacy context. Set this to false. If an update queue or context
         // consumer produces a changed value, it will set this to true. Otherwise,
         // the component will assume the children have not changed and bail out.
+        // 此 Fiber 上已调度更新，但无新 props 或旧版上下文。
+        // 将此标志设为 false。若更新队列或上下文消费者产生变化值，
+        // 则会将其设为 true。否则组件将假定子节点未变化并跳出。
         didReceiveUpdate = false;
       }
     }
@@ -4180,6 +4197,10 @@ function beginWork(
   // the update queue. However, there's an exception: SimpleMemoComponent
   // sometimes bails out later in the begin phase. This indicates that we should
   // move this assignment out of the common path and into each branch.
+  // 在进入 begin 阶段前，清空待处理的更新优先级。
+  // 待办：此处假设我们即将执行组件并处理更新队列。但存在例外情况：
+  // SimpleMemoComponent 有时会在 begin 阶段的后续流程中跳出。这表明
+  // 我们应将此赋值操作移出通用路径，并分别置于各个分支中。
   workInProgress.lanes = NoLanes;
 
   switch (workInProgress.tag) {

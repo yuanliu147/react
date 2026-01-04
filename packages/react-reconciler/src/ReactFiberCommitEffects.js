@@ -102,6 +102,8 @@ export function commitHookLayoutEffects(
   // This is done to prevent sibling component effects from interfering with each other,
   // e.g. a destroy function in one component should never override a ref set
   // by a create function in another component during the same commit.
+  // 此时 layout effects 已在 mutation 阶段被销毁。此举旨在防止兄弟组件的效果相互干扰，
+  // 例如：同一提交期间，一个组件的销毁函数绝不应覆盖另一个组件的创建函数所设置的 ref。
   if (shouldProfile(finishedWork)) {
     startEffectTimer();
     commitHookEffectListMount(hookFlags, finishedWork);

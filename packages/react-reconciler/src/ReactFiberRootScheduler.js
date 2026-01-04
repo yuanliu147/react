@@ -121,6 +121,13 @@ export function ensureRootIsScheduled(root: FiberRoot): void {
   // Most of the actual scheduling logic does not happen until
   // `scheduleTaskForRootDuringMicrotask` runs.
 
+  // 此函数在根节点接收到更新时被调用。它主要完成两项工作：
+  // 1) 确保根节点已被纳入根调度队列中
+  // 2) 确保存在待处理的微任务来处理根调度队列
+
+  // 实际的调度逻辑大部分都要等到 scheduleTaskForRootDuringMicrotask
+  // 函数执行时才会发生。
+
   // Add the root to the schedule
   if (root === lastScheduledRoot || root.next !== null) {
     // Fast path. This root is already scheduled.
@@ -154,6 +161,7 @@ export function ensureRootIsScheduled(root: FiberRoot): void {
 export function ensureScheduleIsScheduled(): void {
   // At the end of the current event, go through each of the roots and ensure
   // there's a task scheduled for each one at the correct priority.
+  // 在当前事件结束时，检查每个根，确保每个根都有一个正确优先级的任务。
   if (__DEV__ && ReactSharedInternals.actQueue !== null) {
     // We're inside an `act` scope.
     if (!didScheduleMicrotask_act) {
@@ -190,6 +198,8 @@ function flushSyncWorkAcrossRoots_impl(
     // Prevent reentrancy.
     // TODO: Is this overly defensive? The callers must check the execution
     // context first regardless.
+    // 防止重入
+    // 待办：此处理是否过于保守？无论如何调用方都必须先检查执行上下文
     return;
   }
 
@@ -290,14 +300,17 @@ function processRootScheduleInMicrotask() {
   let root = firstScheduledRoot;
   while (root !== null) {
     const next = root.next;
+    // 【scheduleTaskForRootDuringMicrotask】调度非SyncLane的任务，包括 DefaultLane
     const nextLanes = scheduleTaskForRootDuringMicrotask(root, currentTime);
     if (nextLanes === NoLane) {
       // This root has no more pending work. Remove it from the schedule. To
       // guard against subtle reentrancy bugs, this microtask is the only place
       // we do this — you can add roots to the schedule whenever, but you can
       // only remove them here.
+      // 该根节点已无待处理任务。需将其移出调度队列。为防范微妙的可重入性错误，此处是执行此操作的唯一位置——您可随时向调度队列添加根节点，但仅能在此处移除它们。
 
       // Null this out so we know it's been removed from the schedule.
+      // 将此值置为空，以标识该节点已从调度队列中移除。
       root.next = null;
       if (prev === null) {
         // This is the new head of the list
@@ -311,12 +324,16 @@ function processRootScheduleInMicrotask() {
       }
     } else {
       // This root still has work. Keep it in the list.
+      // 当前节点还有工作，继续保持其在列表中
       prev = root;
 
       // This is a fast-path optimization to early exit from
       // flushSyncWorkOnAllRoots if we can be certain that there is no remaining
       // synchronous work to perform. Set this to true if there might be sync
       // work left.
+      // 这是一项快速路径优化，用于在确认无剩余同步任务时提前退出
+      // flushSyncWorkOnAllRoots 流程。若可能存在未完成的同步任务，
+      // 请将标志位设为 true。
       if (
         // Skip the optimization if syncTransitionLanes is set
         syncTransitionLanes !== NoLanes ||
@@ -336,6 +353,8 @@ function processRootScheduleInMicrotask() {
   // If we're in the middle of a View Transition async sequence, we don't want to
   // interrupt that sequence. Instead, we'll flush any remaining work when it
   // completes.
+  // 在微任务结束时，清空所有挂起的同步工作。这一步必须放在最后执行，因为它涉及可能抛出错误的实际渲染工作。
+  // 若当前正处于视图过渡的异步序列中，我们不应中断该序列。因此，我们将在异步序列完成时清空所有剩余任务。
   if (!hasPendingCommitEffects()) {
     flushSyncWorkAcrossRoots_impl(syncTransitionLanes, false);
   }
@@ -409,6 +428,8 @@ function scheduleTaskForRootDuringMicrotask(
         // always schedule it at NormalPriority. Discrete will flush it sync anyway.
         // So the only difference is Idle and it doesn't seem necessarily right for that
         // to get upgraded beyond something important just because we're past commit.
+        // 这将把回调调度为 lane 的优先级，但我们过去总是将其调度为 NormalPriority。Discrete 事件仍会同步刷新该回调。
+        // 因此唯一的区别在于 Idle 优先级——似乎没有必要仅因为已进入 commit 阶段，就让 Idle 优先级超越某些重要更新而获得提升。
         pendingPassiveEffectsLanes
       : getNextLanes(
           root,
@@ -444,10 +465,13 @@ function scheduleTaskForRootDuringMicrotask(
     // If we're prerendering, then we should use the concurrent work loop
     // even if the lanes are synchronous, so that prerendering never blocks
     // the main thread.
+    // 若处于预渲染阶段，即使遇到同步车道也应采用并发工作循环，
+    // 以此确保预渲染操作永远不会阻塞主线程。
     !checkIfRootIsPrerendering(root, nextLanes)
   ) {
     // Synchronous work is always flushed at the end of the microtask, so we
     // don't need to schedule an additional task.
+    // 同步工作始终会在微任务结束时被冲洗，因此无需再调度额外任务。
     if (existingCallbackNode !== null) {
       cancelCallback(existingCallbackNode);
     }
@@ -482,27 +506,44 @@ function scheduleTaskForRootDuringMicrotask(
       // Scheduler does have an "ImmediatePriority", but now that we use
       // microtasks for sync work we no longer use that. Any sync work that
       // reaches this path is meant to be time sliced.
+      // 调度器确实有一个"ImmediatePriority"（立即优先级），但既然我们现在
+      // 使用微任务来处理同步工作，就不再使用该优先级了。任何到达此路径的
+      // 同步工作都意味着需要进行时间分片处理。
       case DiscreteEventPriority:
       case ContinuousEventPriority:
-        schedulerPriorityLevel = UserBlockingSchedulerPriority;
+        schedulerPriorityLevel = UserBlockingSchedulerPriority; // 超时时间 250ms
         break;
       case DefaultEventPriority:
-        schedulerPriorityLevel = NormalSchedulerPriority;
+        schedulerPriorityLevel = NormalSchedulerPriority; // 超时时间 5000ms
         break;
       case IdleEventPriority:
-        schedulerPriorityLevel = IdleSchedulerPriority;
+        schedulerPriorityLevel = IdleSchedulerPriority; // 超时时间 (2^31 - 1)ms
         break;
       default:
-        schedulerPriorityLevel = NormalSchedulerPriority;
+        schedulerPriorityLevel = NormalSchedulerPriority; // 超时时间 5000ms
         break;
     }
-
+    /**
+     *
+     *   var newTask: Task = {
+     *     id: taskIdCounter++,
+     *     callback,
+     *     priorityLevel,
+     *     startTime,
+     *     expirationTime,
+     *     sortIndex: -1,
+     *   };
+     *
+     * @type {{}|Task}
+     */
+    // callbackNode 为任务描述。
     const newCallbackNode = scheduleCallback(
       schedulerPriorityLevel,
       performWorkOnRootViaSchedulerTask.bind(null, root),
     );
 
     root.callbackPriority = newCallbackPriority;
+    // callbackNode 为scheduler任务描述。
     root.callbackNode = newCallbackNode;
     return newCallbackPriority;
   }
@@ -535,6 +576,10 @@ function performWorkOnRootViaSchedulerTask(
     // always calls processRootScheduleInMicrotask which in turn always loops through
     // all the roots to figure out. This is all a bit inefficient and if optimized
     // it'll need to consider rescheduling a task for any skipped roots.
+    // 当前我们正处于异步提交过程中（例如视图过渡场景）。虽然可以强制立即清空这些任务，但更合理的做法是推迟所有工作直至当前流程完成。这可能与我们正在等待的根节点并非同一节点。
+    //
+    // 待办事项：当前实现依赖于提交阶段最终会调用 ensureRootIsScheduled，该函数总是会调用 processRootScheduleInMicrotask，进而循环遍历所有根节点进行调度计算。
+    // 这套调用链机制目前存在效率瓶颈。若未来进行优化，需要考虑为所有被跳过的根节点重新调度任务。
     root.callbackNode = null;
     root.callbackPriority = NoLane;
     return null;
@@ -568,6 +613,15 @@ function performWorkOnRootViaSchedulerTask(
   // yielding to microtasks in between. We should probably change this to align
   // with the postTask behavior (and literally use postTask when
   // it's available).
+
+  // 根据存储在根节点上的字段，确定下一个要处理的 lanes。
+  // 注意：我们在调度回调时已经调用过 getNextLanes 函数；
+  // 我们应该能够通过将结果暂存到根节点对象上来避免重复调用。
+  // 然而，由于我们总是在微任务中调度回调（scheduleTaskForRootDuringMicrotask），
+  // 有可能在同一个浏览器任务中（且在微任务运行之前）已经有更新被调度。
+  // 这是因为调度器会将多个回调批量处理到单个浏览器宏任务中，
+  // 中间不会让出微任务执行权。我们或许应该改变这一行为，
+  // 以与 postTask 的行为保持一致（并且在可用时直接使用 postTask）。
   const workInProgressRoot = getWorkInProgressRoot();
   const workInProgressRootRenderLanes = getWorkInProgressRootRenderLanes();
   const rootHasPendingCommit =
@@ -586,6 +640,12 @@ function performWorkOnRootViaSchedulerTask(
   // TODO: We only check `didTimeout` defensively, to account for a Scheduler
   // bug we're still investigating. Once the bug in Scheduler is fixed,
   // we can remove this, since we track expiration ourselves.
+
+  // 进入工作循环
+  // 注意：我们目前出于防御性目的检查 didTimeout，
+  // 以应对我们仍在调查的一个调度器错误。
+  // 一旦调度器中的这个错误被修复，我们就可以移除这个检查，
+  // 因为我们自己会跟踪过期状态。
   const forceSync = !disableSchedulerTimeoutInWorkLoop && didTimeout;
   performWorkOnRoot(root, lanes, forceSync);
 
@@ -596,10 +656,17 @@ function performWorkOnRootViaSchedulerTask(
   // versus a new task is the same, we cheat a bit and call it here. This is
   // only safe to do because we know we're at the end of the browser task.
   // So although it's not an actual microtask, it might as well be.
+  // 工作循环已中断，但当前优先级下可能仍有未完成的任务。
+  // 需要判断是否需要调度后续任务。通常 `scheduleTaskForRootDuringMicrotask`
+  // 仅在微任务内部执行；但由于判断是需要后续任务还是新任务的逻辑大多相同，
+  // 我们在此处进行了简化调用。此操作仅在确认处于浏览器任务末尾时才安全，
+  // 因此虽非实际微任务，但效果等同。
   scheduleTaskForRootDuringMicrotask(root, now());
   if (root.callbackNode != null && root.callbackNode === originalCallbackNode) {
     // The task node scheduled for this root is the same one that's
     // currently executed. Need to return a continuation.
+    // 调度给此根节点的任务节点与当前正在执行的任务节点相同。
+    // 需要返回一个延续（continuation）。
     return performWorkOnRootViaSchedulerTask.bind(null, root);
   }
   return null;
@@ -663,20 +730,30 @@ function scheduleImmediateRootScheduleTask() {
   // TODO: Can we land supportsMicrotasks? Which environments don't support it?
   // Alternatively, can we move this check to the host config?
   if (supportsMicrotasks) {
-    scheduleMicrotask(() => {
+    scheduleMicrotask(() => { // 调度总是在微任务里面进行调度？(React19的变更)
       // In Safari, appending an iframe forces microtasks to run.
       // https://github.com/facebook/react/issues/22459
       // We don't support running callbacks in the middle of render
       // or commit so we need to check against that.
+      // 在 Safari 浏览器中，附加 iframe 会强制微任务执行。
+      // https://github.com/facebook/react/issues/22459
+      // 我们不支持在渲染或提交过程中执行回调，
+      // 因此需要对此情况进行检查防范。
       const executionContext = getExecutionContext();
       if ((executionContext & (RenderContext | CommitContext)) !== NoContext) {
         // Note that this would still prematurely flush the callbacks
         // if this happens outside render or commit phase (e.g. in an event).
+        // 需要注意的是，如果这种情况发生在渲染或提交阶段之外（例如在事件处理中），
+        // 这种做法仍会过早地刷新回调。
+
 
         // Intentionally using a macrotask instead of a microtask here. This is
         // wrong semantically but it prevents an infinite loop. The bug is
         // Safari's, not ours, so we just do our best to not crash even though
         // the behavior isn't completely correct.
+        // 这里故意使用宏任务而非微任务。从语义上讲这是不正确的，
+        // 但它能防止无限循环。这个问题是 Safari 的缺陷而非我们的责任，
+        // 因此我们尽最大努力确保不崩溃，即使行为不完全正确。
         Scheduler_scheduleCallback(
           ImmediateSchedulerPriority,
           processRootScheduleInImmediateTask,

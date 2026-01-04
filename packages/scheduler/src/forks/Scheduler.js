@@ -72,7 +72,7 @@ if (hasPerformanceNow) {
 
 // Max 31 bit integer. The max integer size in V8 for 32-bit systems.
 // Math.pow(2, 30) - 1
-// 0b111111111111111111111111111111
+// 0b1111111111 1111111111 1111111111
 var maxSigned31BitInt = 1073741823;
 
 // Tasks are stored on a min heap
@@ -100,6 +100,8 @@ const localClearTimeout =
 const localSetImmediate =
   typeof setImmediate !== 'undefined' ? setImmediate : null; // IE and Node.js + jsdom
 
+
+// 推进定时器，将到期的定时器任务转移到任务队列
 function advanceTimers(currentTime: number) {
   // Check for tasks that are no longer delayed and add them to the queue.
   let timer = peek(timerQueue);
@@ -109,7 +111,9 @@ function advanceTimers(currentTime: number) {
       pop(timerQueue);
     } else if (timer.startTime <= currentTime) {
       // Timer fired. Transfer to the task queue.
+      // 定时器已触发。将任务转移到任务队列中。
       pop(timerQueue);
+      // 当前时间超过了该任务定时器的开始时间，则更新 sortIndex 堆中的优先级（防止饿死），需要开始调度了
       timer.sortIndex = timer.expirationTime;
       push(taskQueue, timer);
       if (enableProfiling) {
@@ -118,6 +122,7 @@ function advanceTimers(currentTime: number) {
       }
     } else {
       // Remaining timers are pending.
+      // 剩余定时器仍在等待中。
       return;
     }
     timer = peek(timerQueue);
@@ -147,9 +152,11 @@ function flushWork(initialTime: number) {
   }
 
   // We'll need a host callback the next time work is scheduled.
+  // 下次调度工作时，我们将需要一个宿主回调。
   isHostCallbackScheduled = false;
   if (isHostTimeoutScheduled) {
     // We scheduled a timeout but it's no longer needed. Cancel it.
+    // 我们之前调度了一个超时任务，但现在不再需要了。取消它。
     isHostTimeoutScheduled = false;
     cancelHostTimeout();
   }
@@ -185,7 +192,7 @@ function flushWork(initialTime: number) {
   }
 }
 
-function workLoop(initialTime: number) {
+function workLoop(initialTime: number) { // 执行任务的核心循环
   let currentTime = initialTime;
   advanceTimers(currentTime);
   currentTask = peek(taskQueue);
@@ -193,6 +200,7 @@ function workLoop(initialTime: number) {
     if (!enableAlwaysYieldScheduler) {
       if (currentTask.expirationTime > currentTime && shouldYieldToHost()) {
         // This currentTask hasn't expired, and we've reached the deadline.
+        // 这个 currentTask 尚未过期，但我们已经达到了截止时间。
         break;
       }
     }
@@ -204,16 +212,19 @@ function workLoop(initialTime: number) {
       // $FlowFixMe[incompatible-use] found when upgrading Flow
       currentPriorityLevel = currentTask.priorityLevel;
       // $FlowFixMe[incompatible-use] found when upgrading Flow
+      // 当前时间超过了任务的过期时间
       const didUserCallbackTimeout = currentTask.expirationTime <= currentTime;
       if (enableProfiling) {
         // $FlowFixMe[incompatible-call] found when upgrading Flow
         markTaskRun(currentTask, currentTime);
       }
-      const continuationCallback = callback(didUserCallbackTimeout);
+      const continuationCallback = callback(didUserCallbackTimeout); // 调度的回调函数执行的地方
       currentTime = getCurrentTime();
       if (typeof continuationCallback === 'function') {
         // If a continuation is returned, immediately yield to the main thread
         // regardless of how much time is left in the current time slice.
+        // 如果返回了延续函数，无论当前时间片剩余多少时间，
+        // 都要立即让出主线程控制权。
         // $FlowFixMe[incompatible-use] found when upgrading Flow
         currentTask.callback = continuationCallback;
         if (enableProfiling) {
@@ -324,7 +335,7 @@ function unstable_wrapCallback<T: (...Array<mixed>) => mixed>(callback: T): T {
   };
 }
 
-function unstable_scheduleCallback(
+function unstable_scheduleCallback( // scheduler中的调度函数，会给实际执行的回调传递 didTimeout，是否超时
   priorityLevel: PriorityLevel,
   callback: Callback,
   options?: {delay: number},
@@ -382,6 +393,7 @@ function unstable_scheduleCallback(
     newTask.isQueued = false;
   }
 
+  // 任务的开始时间大于当前时间，（还没到任务的执行时间）
   if (startTime > currentTime) {
     // This is a delayed task.
     newTask.sortIndex = startTime;
@@ -408,7 +420,7 @@ function unstable_scheduleCallback(
     // wait until the next time we yield.
     if (!isHostCallbackScheduled && !isPerformingWork) {
       isHostCallbackScheduled = true;
-      requestHostCallback();
+      requestHostCallback(); // 开始请求调度回调。
     }
   }
 
@@ -449,10 +461,15 @@ function shouldYieldToHost(): boolean {
     // Yield now.
     return true;
   }
-  const timeElapsed = getCurrentTime() - startTime;
+  const timeElapsed = getCurrentTime() - startTime; // 执行具工作前会更新startTime
+
+  // 任务执行时，到现在的时间小于 5ms，则不应该让出控制权。
+  // 初次渲染时，只有一个调度更新任务。那么什么情况下会存在多个调度任务呢？
   if (timeElapsed < frameInterval) {
     // The main thread has only been blocked for a really short amount of time;
     // smaller than a single frame. Don't yield yet.
+    // 主线程仅被阻塞了极短的时间；
+    // 甚至小于单帧时长。暂不需要让出控制权。
     return false;
   }
   // Yield now.
@@ -482,7 +499,7 @@ function forceFrameRate(fps: number) {
   }
 }
 
-const performWorkUntilDeadline = () => {
+const performWorkUntilDeadline = () => { // 开始调度执行
   if (enableRequestPaint) {
     needsPaint = false;
   }
@@ -490,14 +507,24 @@ const performWorkUntilDeadline = () => {
     const currentTime = getCurrentTime();
     // Keep track of the start time so we can measure how long the main thread
     // has been blocked.
+    // 记录开始时间，以便测量主线程被阻塞的时长。
     startTime = currentTime;
 
     // If a scheduler task throws, exit the current browser task so the
     // error can be observed.
     //
+    // 如果调度器任务抛出错误，则退出当前浏览器任务，
+    // 以便能够观察到该错误。
+
     // Intentionally not using a try-catch, since that makes some debugging
     // techniques harder. Instead, if `flushWork` errors, then `hasMoreWork` will
     // remain true, and we'll continue the work loop.
+
+    // 这里故意不使用 try-catch，因为那样会使某些调试技术更难实施。
+    // 相反，如果 `flushWork` 执行出错，`hasMoreWork` 将保持为 true，
+    // 我们将继续执行工作循环。
+
+
     let hasMoreWork = true;
     try {
       hasMoreWork = flushWork(currentTime);
@@ -526,12 +553,25 @@ if (typeof localSetImmediate === 'function') {
   // But also, it runs earlier which is the semantic we want.
   // If other browsers ever implement it, it's better to use it.
   // Although both of these would be inferior to native scheduling.
+  // Node.js 和旧版 IE 环境
+  // 我们更倾向于使用 setImmediate 有几个原因：
+
+  // 与 MessageChannel 不同，它不会阻止 Node.js 进程退出
+  // （尽管这是调度器的 DOM 分支实现，但你可能在混合环境中遇到这种情况，
+  // 比如 Node.js 15+ 环境——它自带 MessageChannel——与 jsdom 混用）
+  // https://github.com/facebook/react/issues/20756
+
+  // 此外，setImmediate 执行时机更早，这符合我们的语义需求
+  // 如果其他浏览器也实现此方法，使用它将更为理想
+  // 不过这两种方式都不如原生调度机制优越
   schedulePerformWorkUntilDeadline = () => {
     localSetImmediate(performWorkUntilDeadline);
   };
 } else if (typeof MessageChannel !== 'undefined') {
   // DOM and Worker environments.
   // We prefer MessageChannel because of the 4ms setTimeout clamping.
+  // DOM 和 Worker 环境
+  // 我们更倾向于使用 MessageChannel，因为 setTimeout 存在 4ms 的最低延迟限制。
   const channel = new MessageChannel();
   const port = channel.port2;
   channel.port1.onmessage = performWorkUntilDeadline;
@@ -549,7 +589,7 @@ if (typeof localSetImmediate === 'function') {
 function requestHostCallback() {
   if (!isMessageLoopRunning) {
     isMessageLoopRunning = true;
-    schedulePerformWorkUntilDeadline();
+    schedulePerformWorkUntilDeadline(); // 通知实际调度方法的执行
   }
 }
 

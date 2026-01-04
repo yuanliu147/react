@@ -953,7 +953,7 @@ export function scheduleUpdateOnFiber(
   }
 
   // Mark that the root has a pending update.
-  markRootUpdated(root, lane);
+  markRootUpdated(root, lane); // 标记更新，设置 FiberRoot.pendingLanes = lane；（具体Fiber中的更新则放在 lanes属性中）
 
   if (
     (executionContext & RenderContext) !== NoContext &&
@@ -993,7 +993,7 @@ export function scheduleUpdateOnFiber(
       }
     }
 
-    if (root === workInProgressRoot) {
+    if (root === workInProgressRoot) { // 收到正在渲染的树的更新。标记在这个根上有一个交叉更新工作。
       // Received an update to a tree that's in the middle of rendering. Mark
       // that there was an interleaved update work on this root.
       if ((executionContext & RenderContext) === NoContext) {
@@ -1103,6 +1103,10 @@ export function performWorkOnRoot(
     // the main thread.
     // TODO: We should consider doing this whenever a sync lane is suspended,
     // even for regular pings.
+    // 如果我们正在预渲染，那么即使 lanes 是同步的，也应该使用并发工作循环，
+    // 这样预渲染就永远不会阻塞主线程。
+    // 注意：我们应考虑在任何同步 lane 被挂起时都采用此策略，
+    // 即使是对于常规的 ping 操作也应如此。
     checkIfRootIsPrerendering(root, lanes);
 
   let exitStatus: RootExitStatus = shouldTimeSlice
@@ -1112,19 +1116,30 @@ export function performWorkOnRoot(
   let renderWasConcurrent = shouldTimeSlice;
 
   do {
-    if (exitStatus === RootInProgress) {
-      // Render phase is still in progress.
+    if (exitStatus === RootInProgress) { //
+      // Render phase is still in progress. // 渲染阶段仍然在处理
       if (workInProgressRootIsPrerendering && !shouldTimeSlice) {
         // We're in prerendering mode, but time slicing is not enabled. This
         // happens when something suspends during a synchronous update. Exit the
         // the work loop. When we resume, we'll use the concurrent work loop so
         // that prerendering is non-blocking.
         //
+
+        // 我们处于预渲染模式，但时间切片功能未启用。这种情况
+        // 发生在同步更新期间有内容挂起时。退出工作循环。
+        // 当我们恢复时，将使用并发工作循环，以确保
+        // 预渲染过程是非阻塞的。
+
         // Mark the root as suspended. Usually we do this at the end of the
         // render phase, but we do it here so that we resume in
         // prerendering mode.
         // TODO: Consider always calling markRootSuspended immediately.
         // Needs to be *after* we attach a ping listener, though.
+        // 将根节点标记为已挂起。通常我们会在渲染阶段结束时
+        // 执行此操作，但在此处进行标记是为了确保我们能在
+        // 预渲染模式下恢复执行。
+        // 注意：考虑始终立即调用 markRootSuspended。
+        // 但必须确保在附加 ping 监听器*之后*执行。
         const didAttemptEntireTree = false;
         markRootSuspended(root, lanes, NoLane, didAttemptEntireTree);
       }
@@ -1148,6 +1163,10 @@ export function performWorkOnRoot(
       // TODO: It's possible that even a concurrent render may never have yielded
       // to the main thread, if it was fast enough, or if it expired. We could
       // skip the consistency check in that case, too.
+      // 检查此次渲染是否可能已让位于并发事件，若是，
+      // 则需确认所有新渲染的存储状态保持一致。
+      // 待办：即使并发渲染也可能从未让出主线程——若渲染速度足够快
+      // 或任务已过期。此种情况下我们亦可跳过一致性检查。
       const finishedWork: Fiber = (root.current.alternate: any);
       if (
         renderWasConcurrent &&
@@ -1164,9 +1183,12 @@ export function performWorkOnRoot(
         }
         // A store was mutated in an interleaved event. Render again,
         // synchronously, to block further mutations.
+        // 在交错事件中存储状态发生突变，需立即执行同步重新渲染
+        // 以阻断后续突变行为。
         exitStatus = renderRootSync(root, lanes, false);
         // We assume the tree is now consistent because we didn't yield to any
         // concurrent events.
+        // 我们假设此时树已恢复一致性，因为在处理过程中未将执行权让予任何并发事件。
         renderWasConcurrent = false;
         // Need to check the exit status again.
         continue;
@@ -1239,7 +1261,9 @@ export function performWorkOnRoot(
 
       // We now have a consistent tree. The next step is either to commit it,
       // or, if something suspended, wait to commit it after a timeout.
-      finishConcurrentRender(
+      // 此刻我们已获得一致性树结构。下一步要么直接提交该树，
+      // 要么在出现挂起情况时，等待超时后再提交。
+      finishConcurrentRender( // 【performWorkOnRoot】commitWork入口
         root,
         exitStatus,
         finishedWork,
@@ -1529,6 +1553,8 @@ function commitRootWhenReady(
   if (isViewTransitionEligible || maySuspendCommit || isGestureTransition) {
     // Before committing, ask the renderer whether the host tree is ready.
     // If it's not, we'll wait until it notifies us.
+    // 在提交之前，先询问渲染器宿主树是否就绪。
+    // 若未就绪，我们将等待直至收到其就绪通知。
     suspendedState = startSuspendingCommit();
     // This will walk the completed fiber tree and attach listeners to all
     // the suspensey resources. The renderer is responsible for accumulating
@@ -1596,6 +1622,7 @@ function commitRootWhenReady(
   }
 
   // Otherwise, commit immediately.;
+  // 否则立即执行提交。
   commitRoot(
     root,
     finishedWork,
@@ -2188,6 +2215,11 @@ function prepareFreshStack(root: FiberRoot, lanes: Lanes): Fiber {
   // which is currently suspended. We should be able to render the Transition
   // and Sync lane in the same batch, but at Transition priority, because the
   // Sync lane already suspended.
+  // 获取与即将渲染内容存在纠缠关系的车道。我们单独追踪这些车道，
+  // 以便区分渲染任务本身的优先级和其所纠缠车道的优先级。例如：
+  // 某个过渡（Transition）可能仅在包含当前被挂起的同步（Sync）车道时
+  // 才被允许完成。我们应当能够在同一批次中渲染过渡车道与同步车道，
+  // 但需采用过渡优先级——因为同步车道已被挂起。
   entangledRenderLanes = getEntangledLanes(root, lanes);
 
   finishQueueingConcurrentUpdates();
@@ -2529,6 +2561,8 @@ export function renderHasNotSuspendedYet(): boolean {
 // TODO: Over time, this function and renderRootConcurrent have become more
 // and more similar. Not sure it makes sense to maintain forked paths. Consider
 // unifying them again.
+// 待办：随着时间的推移，此函数与 renderRootConcurrent 已变得越来越
+// 相似。不确定继续维护分叉路径是否有意义，建议考虑重新统一它们。
 function renderRootSync(
   root: FiberRoot,
   lanes: Lanes,
@@ -2554,6 +2588,10 @@ function renderRootSync(
         // If we bailout on this work, we'll move them back (like above).
         // It's important to move them now in case the work spawns more work at the same priority with different updaters.
         // That way we can keep the current update and future updates separate.
+        // 此时，将调度了即将执行的工作的 Fiber 从 Map 移至 Set。
+        // 若在此工作上跳出，我们会将它们移回（如上所述）。
+        // 现在移动它们至关重要，以防该工作以相同优先级但不同更新器产生更多工作。
+        // 通过这种方式，我们可以将当前更新与未来更新分离开来。
         movePendingFibersToMemoized(root, lanes);
       }
     }
@@ -2645,6 +2683,12 @@ function renderRootSync(
   // Only increment this counter once per synchronous render attempt across the
   // whole tree. Even if there are many sibling components that suspend, this
   // counter only gets incremented once.
+
+  // 检查外壳层是否有内容被挂起。我们借此检测由未缓存 Promise 引起的
+  // 无限循环 ping。
+  //
+  // 在整个树范围内，每次同步渲染尝试仅递增此计数器一次。即使存在多个
+  // 同时挂起的兄弟组件，此计数器也仅递增一次。
   if (didSuspendInShell) {
     root.shellSuspendCounter++;
   }
@@ -2687,6 +2731,8 @@ function workLoopSync() {
 
 function renderRootConcurrent(root: FiberRoot, lanes: Lanes): RootExitStatus {
   const prevExecutionContext = executionContext;
+  // 渲染进行时，标记当前上下文包含 RenderContext ;
+  // 也就是说，在函数组件中直接调用 dispatchState 时, 就有标记 RenderContext
   executionContext |= RenderContext;
   const prevDispatcher = pushDispatcher(root.containerInfo);
   const prevAsyncDispatcher = pushAsyncDispatcher();
@@ -2719,6 +2765,8 @@ function renderRootConcurrent(root: FiberRoot, lanes: Lanes): RootExitStatus {
     //
     // If we were previously in prerendering mode, check if we received any new
     // data during an interleaved event.
+
+    // 如果我们之前处于预渲染模式，需要检查是否在交错事件期间收到了任何新数据。
     workInProgressRootIsPrerendering = checkIfRootIsPrerendering(root, lanes);
   }
 
@@ -2937,6 +2985,7 @@ function renderRootConcurrent(root: FiberRoot, lanes: Lanes): RootExitStatus {
   executionContext = prevExecutionContext;
 
   // Check if the tree has completed.
+  // 检查 fiber 树是否完成
   if (workInProgress !== null) {
     // Still work remaining.
     if (enableSchedulingProfiler) {
@@ -2981,6 +3030,7 @@ function workLoopConcurrent(nonIdle: boolean) {
 /** @noinline */
 function workLoopConcurrentByScheduler() {
   // Perform work until Scheduler asks us to yield
+  // 执行工作，直到调度器要求让出控制权
   while (workInProgress !== null && !shouldYield()) {
     // $FlowFixMe[incompatible-call] flow doesn't know that shouldYield() is side-effect free
     performUnitOfWork(workInProgress);
@@ -2991,6 +3041,9 @@ function performUnitOfWork(unitOfWork: Fiber): void {
   // The current, flushed, state of this fiber is the alternate. Ideally
   // nothing should rely on this, but relying on it here means that we don't
   // need an additional field on the work in progress.
+  // 此 Fiber 当前已刷新的状态存储于 alternate 中。理想情况下
+  // 不应有任何逻辑依赖此实现，但在此处依赖该特性意味着我们无需在
+  // workInProgress 上添加额外字段。
   const current = unitOfWork.alternate;
 
   let next;
@@ -3273,6 +3326,8 @@ function panicOnRootError(root: FiberRoot, error: mixed) {
 function completeUnitOfWork(unitOfWork: Fiber): void {
   // Attempt to complete the current unit of work, then move to the next
   // sibling. If there are no more siblings, return to the parent fiber.
+  // 尝试完成当前工作单元，随后转向下一个兄弟节点。若不存在更多兄弟节点，
+  // 则返回至父级Fiber。
   let completedWork: Fiber = unitOfWork;
   do {
     if ((completedWork.flags & Incomplete) !== NoFlags) {
@@ -3282,6 +3337,11 @@ function completeUnitOfWork(unitOfWork: Fiber): void {
       // The reason "unwind" and "complete" is interleaved is because when
       // something suspends, we continue rendering the siblings even though
       // they will be replaced by a fallback.
+      // 此 Fiber 尚未完成，因为其某个子节点未能完成。此时应转为执行
+      // 栈展开操作而非完成当前节点。
+      //
+      // “展开”与“完成”操作交替进行的原因是：当某个节点挂起时，即使其兄弟节点
+      // 最终将被降级内容替换，我们仍会继续渲染这些兄弟节点。
       const skipSiblings = workInProgressRootDidSkipSuspendedSiblings;
       unwindUnitOfWork(completedWork, skipSiblings);
       return;
@@ -3290,6 +3350,9 @@ function completeUnitOfWork(unitOfWork: Fiber): void {
     // The current, flushed, state of this fiber is the alternate. Ideally
     // nothing should rely on this, but relying on it here means that we don't
     // need an additional field on the work in progress.
+    // 此 Fiber 当前已刷新的状态存储于 alternate 中。理想情况下
+    // 不应依赖此实现，但在此处依赖意味着我们无需在 workInProgress 上
+    // 添加额外字段。
     const current = completedWork.alternate;
     const returnFiber = completedWork.return;
 
@@ -3438,6 +3501,11 @@ function commitRoot(
     // no more pending effects.
     // TODO: Might be better if `flushPassiveEffects` did not automatically
     // flush synchronous work at the end, to avoid factoring hazards like this.
+    // `flushPassiveEffects` 会在最后调用 `flushSyncUpdateQueue`，
+    // 这意味着 `flushPassiveEffects` 有时会导致产生额外的被动效果。
+    // 因此我们需要循环执行刷新操作，直到没有更多待处理的效果为止。
+    // 待办：如果 `flushPassiveEffects` 不在最后自动刷新同步工作，
+    // 可能会更好，这样可以避免此类因子化风险。
     flushPendingEffects();
   } while (pendingEffectsStatus !== NO_PENDING_EFFECTS);
   flushRenderPhaseStrictModeWarningsInDEV();
@@ -3515,10 +3583,12 @@ function commitRoot(
 
   // Check which lanes no longer have any work scheduled on them, and mark
   // those as finished.
+  // 检查哪个lanes不再有工作调度它，标记它们已经完成。
   let remainingLanes = mergeLanes(finishedWork.lanes, finishedWork.childLanes);
 
   // Make sure to account for lanes that were updated by a concurrent event
   // during the render phase; don't mark them as finished.
+  // 必须考虑在渲染阶段被并发事件更新的车道；不要将它们标记为已完成。
   const concurrentlyUpdatedLanes = getConcurrentlyUpdatedLanes();
   remainingLanes = mergeLanes(remainingLanes, concurrentlyUpdatedLanes);
 
@@ -3598,6 +3668,10 @@ function commitRoot(
   // might get scheduled in the commit phase. (See #16714.)
   // TODO: Delete all other places that schedule the passive effect callback
   // They're redundant.
+  // 若存在待处理的passive effects，则调度回调以处理它们。
+  // 尽早执行此操作，确保其在commit phase可能调度的任何其他任务之前入队。
+  // （参见 #16714）
+  // 待办：删除其他所有调度被动效果回调的位置——它们都是冗余的。
   let passiveSubtreeMask;
   if (enableViewTransition) {
     pendingViewTransitionEvents = null;
@@ -3624,8 +3698,12 @@ function commitRoot(
       // We don't schedule a separate task for flushing passive effects.
       // Instead, we just rely on ensureRootIsScheduled below to schedule
       // a callback for us to flush the passive effects.
+      // 我们并未为清空passive effects调度独立任务，
+      // 而是依赖下方的 ensureRootIsScheduled 来为我们调度
+      // 清空passive effects的回调。
     } else {
       // So we can clear these now to allow a new callback to be scheduled.
+      // 因此我们可以立即清理这些状态，以便调度新的回调。
       root.callbackNode = null;
       root.callbackPriority = NoLane;
       scheduleCallback(NormalSchedulerPriority, () => {
@@ -3641,6 +3719,8 @@ function commitRoot(
         // This render triggered passive effects: release the root cache pool
         // *after* passive effects fire to avoid freeing a cache pool that may
         // be referenced by a node in the tree (HostRoot, Cache boundary etc)
+        // 本次渲染已触发被动效果：需在被动效果执行*后*释放根缓存池，
+        // 以避免释放可能被树中节点（如 HostRoot、缓存边界等）引用的缓存池。
         return null;
       });
     }
@@ -3679,6 +3759,13 @@ function commitRoot(
   // to check for the existence of `firstEffect` to satisfy Flow. I think the
   // only other reason this optimization exists is because it affects profiling.
   // Reconsider whether this is necessary.
+  // 提交阶段被划分为若干子阶段。我们对每个阶段分别遍历副作用链表：
+  // 所有 mutation effects 都在 layout effects 之前执行，依此类推。
+
+  // 检查整个树中是否存在任何副作用。
+  // 待办：这是从副作用链表实现中遗留下来的，当时我们必须检查 `firstEffect` 的存在
+  // 以满足 Flow 类型检查。我认为此优化存在的另一个唯一原因是它会影响性能分析。
+  // 需要重新考虑此检查的必要性。
   const subtreeHasBeforeMutationEffects =
     (finishedWork.subtreeFlags & (BeforeMutationMask | MutationMask)) !==
     NoFlags;
@@ -3696,6 +3783,8 @@ function commitRoot(
       // The first phase a "before mutation" phase. We use this phase to read the
       // state of the host tree right before we mutate it. This is where
       // getSnapshotBeforeUpdate is called.
+      // 第一个阶段是“before mutation”阶段。我们利用此阶段在 mutate 宿主树之前读取其状态。
+      // 这里也是调用 getSnapshotBeforeUpdate 生命周期的地方。
       commitBeforeMutationEffects(root, finishedWork, lanes);
     } finally {
       // Reset the priority to the previous non-sync value.
@@ -3740,6 +3829,7 @@ function commitRoot(
     );
   } else {
     // Flush synchronously.
+    // 同步清空
     flushMutationEffects();
     flushLayoutEffects();
     // Skip flushAfterMutationEffects
@@ -3874,6 +3964,10 @@ function flushMutationEffects(): void {
   // the mutation phase, so that the previous tree is still current during
   // componentWillUnmount, but before the layout phase, so that the finished
   // work is current during componentDidMount/Update.
+  // 工作进度树现已变为当前树。此操作必须位于突变阶段(mutation phase)之后，
+  // 以确保在 componentWillUnmount 期间前一棵树仍保持当前状态；
+  // 同时需在布局阶段(layout phase)之前，从而在 componentDidMount/Update 期间
+  // 已完成的工作树处于当前状态。
   root.current = finishedWork;
   pendingEffectsStatus = PENDING_LAYOUT_PHASE;
 }
@@ -4459,10 +4553,16 @@ function flushPassiveEffects(): boolean {
   // priority within React itself, so we can mutate the variable directly.
   // Cache the root since pendingEffectsRoot is cleared in
   // flushPassiveEffectsImpl
+  // 待办：将 flushPassiveEffectsImpl 合并到此函数中。我认为最初分开实现
+  // 是因为我们曾使用 `Scheduler.runWithPriority` 包装它，该函数接受一个
+  // 回调函数。但现在我们在 React 内部自行追踪优先级，因此可以直接修改变量。
+  // 缓存根节点，因为 pendingEffectsRoot 会在 flushPassiveEffectsImpl 中被清除
   const root = pendingEffectsRoot;
   // Cache and clear the remaining lanes flag; it must be reset since this
   // method can be called from various places, not always from commitRoot
   // where the remaining lanes are known
+  // 缓存并清空剩余车道标志；该标志必须被重置，因为此方法可能从多个位置调用，
+  // 并非总是从已知剩余车道的 commitRoot 处调用
   const remainingLanes = pendingEffectsRemainingLanes;
   pendingEffectsRemainingLanes = NoLanes;
 

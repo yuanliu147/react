@@ -417,6 +417,7 @@ export function checkIfRootIsPrerendering(
 
   // If there are no unsuspended or pinged lanes, that implies that we're
   // performing a prerender.
+  // 若不存在未挂起或未响应的车道，则表明当前正在执行预渲染操作。
   return (unblockedLanes & renderLanes) === 0;
 }
 
@@ -691,6 +692,8 @@ export function includesBlockingLane(lanes: Lanes): boolean {
 export function includesExpiredLane(root: FiberRoot, lanes: Lanes): boolean {
   // This is a separate check from includesBlockingLane because a lane can
   // expire after a render has already started.
+
+  // 这是一个与 includesBlockingLane 分开的检查，因为一个 lane 可能在渲染已经开始后过期。
   return (lanes & root.expiredLanes) !== NoLanes;
 }
 
